@@ -34,10 +34,11 @@ npm run build     # Build de produção
 npm run lint      # ESLint
 npm run preview   # Preview da build
 
-python -I scripts/ingest_catalogos.py   # Regenera src/data/catalogo_apc.csv + docs/catalogos/divergencias.md
+python -I scripts/ingest_catalogos.py   # Regenera scripts/data/catalogo_apc.csv + docs/catalogos/divergencias.md
 python -I scripts/extrair_lista_oring.py # Só quando a lista de O-rings mudar: PDF com preço (precos/) → extrato sem preço (listas/)
-node scripts/check_units.mjs            # Auto-checagem mm ⇄ pol
-node scripts/check_busca.mjs            # Auto-checagem busca + funil de facetas
+npm run seed:supabase                    # Faz upsert de categorias e produtos no Supabase (requer SUPABASE_SERVICE_ROLE_KEY)
+node scripts/check_units.mjs             # Auto-checagem mm ⇄ pol
+node scripts/check_busca.mjs             # Auto-checagem busca + funil de facetas + mapeamento Supabase
 ```
 
 ---
@@ -57,27 +58,31 @@ src/
 │   └── FacetFilter.jsx      # Funil Tipo → Modelo → Material → Aplicação (com contagens)
 │
 ├── services/
-│   └── DatabaseService.js   # Carrega catálogo APC + CSVs antigas num único Product[] e busca por medida
+│   └── DatabaseService.js   # Pré-carrega catálogo via RPC compacta + cache IndexedDB (invalidado por versão) e carrega estoque
 │
 ├── config/
-│   └── taxonomia.js         # Tipos (badges fixos), facetas, campos de medida, LEGACY_MAP (fonte da verdade)
+│   └── taxonomia.js         # Definições estruturais das facetas, aplicações e campos de medida
 │
 ├── utils/
 │   ├── supabase.js          # Inicialização do cliente Supabase
-│   ├── tipoStyles.js        # Estilo inline do badge por Tipo
+│   ├── tipoStyles.js        # Estilo inline do badge por Tipo (via categorias carregadas do Supabase)
 │   ├── units.js             # mm ⇄ pol: formatMm, formatInch (1/64"), parseInch, secao
 │   └── facets.js            # Contagem disjuntiva das facetas + etapas do funil
-│
-└── data/
-    ├── catalogo_apc.csv     # GERADO por scripts/ingest_catalogos.py — não editar à mão
-    └── <tipo>-<perfil>.csv  # CSVs antigas (conjunto-zo.csv, arruela-std.csv…; facetas via LEGACY_MAP)
 
-scripts/                     # Ferramentas de dev (não entram no bundle)
+scripts/                     # Ferramentas de dev e ingestão (não entram no bundle)
+├── data/
+│   ├── catalogo_apc.csv     # GERADO por scripts/ingest_catalogos.py — não editar à mão
+│   └── <tipo>-<perfil>.csv  # CSVs antigas (conjunto-zo.csv, arruela-std.csv…; facetas via LEGACY_MAP em scripts/lib/catalogo_seed.mjs)
+├── lib/
+│   └── catalogo_seed.mjs    # Normalização local + gerador de lotes SQL para seed
+└── seed_supabase.mjs        # Upsert de categorias e produtos no Supabase
 docs/catalogos/              # PDFs brutos + divergencias.md (ver README da pasta)
 
 supabase/
 └── migrations/
-    └── 001_create_estoque_table.sql  # Tabela de estoque com RLS
+    ├── 001_create_estoque_table.sql                # Tabela de estoque com RLS
+    ├── 002_create_categorias_and_produtos_tables.sql # Tabelas categorias + produtos com RLS e índices
+    └── 003_optimize_catalogo_rpc.sql               # RPCs carregar_catalogo e catalogo_versao + updated_at
 
 openspec/
 ├── specs/                   # Specs principais (fonte da verdade de requisitos)
@@ -98,12 +103,12 @@ openspec/
 - Renderização condicional: se não há sessão ativa → exibe `<Login />`.
 - Botão de **Sign Out** presente no header da aplicação.
 
-### Estoque (tabela `estoque`)
-- Dados de estoque armazenados em **Supabase** (não em localStorage).
-- `handleToggleEstoque` usa `insert` / `delete` conforme o estado do checkbox.
-- **Row Level Security (RLS)** ativado — requests não autenticados são bloqueados.
-- Códigos fora da lista 2025 (ocultos no painel) podem ter linhas órfãs em `estoque`; não quebram nada, só não aparecem.
-- Migration em `supabase/migrations/001_create_estoque_table.sql` (deve verificar `pg_policies` em bloco `DO $$` para ignorar se já existir).
+### Catálogo e Categorias (tabelas `categorias` e `produtos`)
+- `public.categorias` armazena os Tipos (`slug`, `nome`, `ordem`, cores hex do badge, `desenho_chave` e `dicas_medida`).
+- `public.produtos` armazena todas as peças normalizadas com FK `categoria_id -> public.categorias(id)` e trigger `produtos_normalizar()` para manter `busca`, `material`, `modelo` e medidas derivadas consistentes.
+- **Row Level Security (RLS)** ativado em ambas as tabelas: apenas `SELECT` para `authenticated`; requisições anônimas são bloqueadas.
+- Os CSVs ficam exclusivamente em `scripts/data/` (fora de `src/` e fora do bundle público); atualizações no catálogo são enviadas ao banco via `npm run seed:supabase`.
+- `DatabaseService.precarregar()` usa cache em IndexedDB (`stale-while-revalidate`) validado pela RPC `public.catalogo_versao()` (`updated_at` e contagens) e baixa o payload compacto via `public.carregar_catalogo()` apenas quando há alteração.
 
 ### Cliente Supabase
 - Inicializado em `src/utils/supabase.js`.
@@ -159,7 +164,7 @@ A estética é **Industrial Premium**: dark canvas pesado + detalhes em Gold e R
   - Peças sem aplicação são genéricas e atendem Haste e Êmbolo.
   - **Retentor** (Tipo) sempre tem a aplicação **Eixo** e nunca aparece em Haste/Êmbolo. Perfil que existe em mais de um Tipo (ex.: "B") aparece no funil como `B · Retentor` (`desambiguarPerfis` em `DatabaseService.js`). Perfil vazio é `—` ("Não informado", último da lista) em qualquer Tipo e não ganha sufixo.
 - **Fonte dos dados**:
-  - `src/data/catalogo_apc.csv` é gerado por `scripts/ingest_catalogos.py` a partir de três fontes. Para mudar, edite o script e rode de novo.
+  - `scripts/data/catalogo_apc.csv` é gerado por `scripts/ingest_catalogos.py` a partir de três fontes e enviado ao Supabase via `npm run seed:supabase`. Para mudar, edite o script, rode a ingestão e faça o seed.
     - catálogo de gaxetas e raspadores ref. 2022
     - catálogo de retentores ref. 2021
     - listas AGEL 2025 de gaxetas/raspadores e de retentores
@@ -212,10 +217,10 @@ openspec validate --specs                   # Validar specs
 - [ ] Verifiquei as specs em `openspec/specs/` para contexto de requisitos
 - [ ] Confirmei que não há change ativa conflitante (`openspec list`)
 - [ ] Não estou usando classes Tailwind dinâmicas interpoladas
-- [ ] Estou usando cores de `TIPOS` em `taxonomia.js` para badges de peças
+- [ ] Estou usando cores de `DatabaseService.getBadgeByTipo` (vindas de `public.categorias`) para badges de peças
 - [ ] Medidas exibidas/parseadas via `units.js` (mm + pol)
 - [ ] Não expus nenhuma interface de cadastro público
-- [ ] Item novo de catálogo só aparece no painel se estiver numa lista 2025 (`NaLista=S`); depois de mexer em dados rodei `python -I scripts/ingest_catalogos.py` e `node scripts/check_busca.mjs`
+- [ ] Item novo de catálogo só aparece no painel se estiver numa lista 2025 (`NaLista=S`); depois de mexer em dados rodei `python -I scripts/ingest_catalogos.py`, `npm run seed:supabase` e `node scripts/check_busca.mjs`
 
 ---
 

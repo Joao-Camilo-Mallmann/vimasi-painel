@@ -5,7 +5,7 @@ Uso (rodar da raiz do projeto):
     python -I scripts/ingest_catalogos.py
 
 Saídas:
-    src/data/catalogo_apc.csv       dataset facetado (mm, 4 casas)
+    scripts/data/catalogo_apc.csv   dataset facetado (mm, 4 casas)
     docs/catalogos/divergencias.md  relatório de divergências / cruzamentos
 
 Regras:
@@ -38,9 +38,9 @@ LISTAS_PDF = [
     ROOT / "docs/catalogos/listas/lista-retentores-2025.pdf",
 ]
 ORING_CSV = ROOT / "docs/catalogos/listas/lista-oring-2025.csv"  # extrato sem preço (extrair_lista_oring.py)
-OUT_CSV = ROOT / "src/data/catalogo_apc.csv"
+OUT_CSV = ROOT / "scripts/data/catalogo_apc.csv"
 OUT_REPORT = ROOT / "docs/catalogos/divergencias.md"
-LEGACY_DIR = ROOT / "src/data"
+LEGACY_DIR = ROOT / "scripts/data"
 
 TOL_DIVERGENCIA = 0.05  # mm
 

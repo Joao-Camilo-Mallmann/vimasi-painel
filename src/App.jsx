@@ -1,5 +1,6 @@
-import { Check, ChevronLeft, ChevronRight, Copy, Loader2, LogOut, PackageCheck } from "lucide-react";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { Check, ChevronLeft, ChevronRight, Copy, Loader2, LogOut, PackageCheck, Pencil } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import EditarPecaModal from "./components/EditarPecaModal";
 import Login from "./components/Login";
 import FacetFilter from "./components/FacetFilter";
 import SearchForm from "./components/SearchForm";
@@ -59,10 +60,10 @@ const temFicha = (peca) => partesFicha(peca.ficha).length > 0 || peca.extras.len
 /** "Polymax · Hidráulica" */
 const materialELinha = (peca) => [peca.material, peca.linha].filter((v) => v && v !== "—").join(" · ");
 
-function Aplicacoes({ lista }) {
+function Aplicacoes({ lista, aplicacoesMap = APLICACOES }) {
   if (lista.length === 0) {
     return (
-      <span className="text-gray-600" title="Sem aplicação definida: atende Haste e Êmbolo">
+      <span className="text-gray-600" title="Sem aplicação definida: atende peças genéricas">
         —
       </span>
     );
@@ -71,7 +72,7 @@ function Aplicacoes({ lista }) {
     <span className="flex flex-wrap gap-1.5">
       {lista.map((a) => (
         <span key={a} className="px-2 py-0.5 rounded-md border border-white/15 bg-white/5 text-xs text-white/80">
-          {APLICACOES[a] || a}
+          {aplicacoesMap[a] || APLICACOES[a] || a}
         </span>
       ))}
     </span>
@@ -105,9 +106,11 @@ function CelulaMedida({ valor, grande = true }) {
 
 function App() {
   const [session, setSession] = useState(undefined);
+  const [categorias, setCategorias] = useState([]);
   const [resultados, setResultados] = useState([]);
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [erroBusca, setErroBusca] = useState(null);
   const [copiedCode, setCopiedCode] = useState(null);
   const [selecao, setSelecao] = useState(SELECAO_VAZIA);
   const [estoque, setEstoque] = useState({});
@@ -116,6 +119,9 @@ function App() {
   const [ordem, setOrdem] = useState("proximidade");
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(100);
+  const [pecaEditando, setPecaEditando] = useState(null);
+  const [catalogoTick, setCatalogoTick] = useState(0);
+  const ultimaBuscaRef = useRef(null);
   const isDesktop = useIsDesktop(768);
 
   // Listen for Supabase auth session changes
@@ -128,29 +134,57 @@ function App() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, s) => {
       setSession(s);
+      if (!s) {
+        DatabaseService.resetCache({ clearDisk: true });
+        ultimaBuscaRef.current = null;
+        setPecaEditando(null);
+        setCategorias([]);
+        setEstoque({});
+        setResultados([]);
+        setSearched(false);
+        setErroBusca(null);
+      }
     });
 
     return () => subscription.unsubscribe();
   }, []);
 
-  // Fetch estoque from Supabase when session becomes active
+  // Fetch categorias e estoque from Supabase when session becomes active
   useEffect(() => {
     if (!session) return;
 
-    const fetchEstoque = async () => {
-      const { data, error } = await supabase.from("estoque").select("codigo");
-      if (error) {
-        console.error("Erro ao carregar estoque:", error);
-        return;
-      }
-      const map = {};
-      for (const row of data) {
-        map[row.codigo] = true;
-      }
-      setEstoque(map);
-    };
+    let ativo = true;
 
-    fetchEstoque();
+    Promise.all([
+      DatabaseService.precarregar({
+        onBackgroundUpdate: ({ categorias: novasCategorias }) => {
+          if (!ativo) return;
+          setCategorias(novasCategorias);
+          setCatalogoTick((t) => t + 1);
+          if (ultimaBuscaRef.current) {
+            DatabaseService.buscar(ultimaBuscaRef.current).then((novosResultados) => {
+              if (ativo) setResultados(novosResultados);
+            });
+          }
+        },
+      }).catch((err) => {
+        console.error("Erro ao carregar categorias:", err);
+        return [];
+      }),
+      DatabaseService.carregarEstoque().catch((err) => {
+        console.error("Erro ao carregar estoque:", err);
+        return {};
+      }),
+    ]).then(([cats, estMap]) => {
+      if (!ativo) return;
+      setCategorias(cats);
+      setCatalogoTick((t) => t + 1);
+      setEstoque(estMap);
+    });
+
+    return () => {
+      ativo = false;
+    };
   }, [session]);
 
   const handleToggleEstoque = async (codigo) => {
@@ -204,19 +238,34 @@ function App() {
     setCopiedCode(codigo);
   };
 
+  const sincronizarCatalogoAposEdicao = async () => {
+    setCategorias(DatabaseService.getCategorias());
+    setCatalogoTick((t) => t + 1);
+    if (ultimaBuscaRef.current) {
+      const novosResultados = await DatabaseService.buscar(ultimaBuscaRef.current);
+      setResultados(novosResultados);
+      setPecaEditando((atual) =>
+        atual ? novosResultados.find((p) => p.id === atual.id) ?? atual : null
+      );
+    }
+  };
+
   const handleSearch = async (params) => {
+    ultimaBuscaRef.current = params;
     setLoading(true);
     setSearched(false);
+    setErroBusca(null);
     setCurrentPage(1);
     setSelecao(SELECAO_VAZIA);
     try {
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      const results = DatabaseService.buscar(params);
+      const results = await DatabaseService.buscar(params);
+      setCategorias(DatabaseService.getCategorias());
       setResultados(results);
       setMedidasBusca(params.medidas ?? {});
       setSearched(true);
     } catch (err) {
       console.error("Erro na busca:", err);
+      setErroBusca("Não foi possível consultar o catálogo no Supabase. Tente novamente.");
     } finally {
       setLoading(false);
     }
@@ -279,11 +328,38 @@ function App() {
       : resultadosOrdenados;
   }, [apenasEstoque, resultadosOrdenados, estoque]);
 
-  const opcoesFacetas = useMemo(() => contarFacetas(baseFunil, selecao), [baseFunil, selecao]);
+  const ordemTipos = useMemo(() => categorias.map((c) => c.nome), [categorias]);
 
-  const displayedResultados = useMemo(() => aplicarFacetas(baseFunil, selecao), [baseFunil, selecao]);
+  const { aplicacoes, aplicacoesMap, aplicacoesGenericas, perfis, materiais } = useMemo(() => {
+    void catalogoTick;
+    return {
+      aplicacoes: DatabaseService.getAplicacoes(),
+      aplicacoesMap: DatabaseService.getAplicacoesMap(),
+      aplicacoesGenericas: DatabaseService.getAplicacoesGenericas(),
+      perfis: DatabaseService.getPerfis(),
+      materiais: DatabaseService.getMateriais(),
+    };
+  }, [catalogoTick]);
 
-  const resultadosSemEstoque = useMemo(() => aplicarFacetas(resultados, selecao), [resultados, selecao]);
+  const categoriaAtiva = useMemo(
+    () => (selecao.tipo.length === 1 ? categorias.find((c) => c.nome === selecao.tipo[0]) ?? null : null),
+    [categorias, selecao.tipo]
+  );
+
+  const opcoesFacetas = useMemo(
+    () => contarFacetas(baseFunil, selecao, { ordemTipos, aplicacoesMap, aplicacoesGenericas }),
+    [baseFunil, selecao, ordemTipos, aplicacoesMap, aplicacoesGenericas]
+  );
+
+  const displayedResultados = useMemo(
+    () => aplicarFacetas(baseFunil, selecao, null, aplicacoesGenericas),
+    [baseFunil, selecao, aplicacoesGenericas]
+  );
+
+  const resultadosSemEstoque = useMemo(
+    () => aplicarFacetas(resultados, selecao, null, aplicacoesGenericas),
+    [resultados, selecao, aplicacoesGenericas]
+  );
 
   const totalEstoqueNaBusca = useMemo(() => {
     return resultadosSemEstoque.filter((peca) => !!estoque[peca.codigo]).length;
@@ -358,7 +434,11 @@ function App() {
       {/* Main Content */}
       <main className="pt-32 pb-20 px-4">
         <div className="max-w-9xl mx-auto">
-          <SearchForm onSearch={handleSearch} tipo={selecao.tipo.length === 1 ? selecao.tipo[0] : null}>
+          <SearchForm
+            onSearch={handleSearch}
+            tipo={selecao.tipo.length === 1 ? selecao.tipo[0] : null}
+            categoriaAtiva={categoriaAtiva}
+          >
             <FacetFilter
               desabilitado={!searched || resultados.length === 0}
               opcoes={opcoesFacetas}
@@ -380,6 +460,10 @@ function App() {
               <div className="glass rounded-xl p-10 flex flex-col items-center justify-center gap-4 text-accent-gold animate-fade-in-up">
                 <Loader2 size={32} className="animate-spin" />
                 <p className="text-sm">Buscando no catálogo…</p>
+              </div>
+            ) : erroBusca ? (
+              <div className="rounded-xl border border-accent-red/40 bg-accent-red/10 p-8 text-center">
+                <p className="text-red-200 text-base">{erroBusca}</p>
               </div>
             ) : !searched ? (
               <div className="rounded-2xl border border-dashed border-white/15 p-8 text-center flex flex-col items-center gap-5">
@@ -471,6 +555,7 @@ function App() {
                                 </th>
                               ))}
                               <th className="p-4">Ficha técnica</th>
+                              <th className="p-4 pr-6 text-right">Ações</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-white/5 text-gray-200">
@@ -490,7 +575,7 @@ function App() {
                                     />
                                     <button
                                       onClick={() => handleCopy(peca.codigo)}
-                                      className="flex items-center gap-1.5 bg-accent-gold/10 hover:bg-accent-gold/20 text-accent-gold px-2 py-1 rounded border border-accent-gold/20 transition-all active:scale-95 shrink-0"
+                                      className="flex items-center gap-1.5 bg-accent-gold/10 hover:bg-accent-gold/20 text-accent-gold px-2 py-1 rounded border border-accent-gold/20 transition-all active:scale-95 shrink-0 cursor-pointer"
                                       title="Copiar código"
                                     >
                                       {copiedCode === peca.codigo ? (
@@ -531,7 +616,7 @@ function App() {
                                   </div>
                                 </td>
                                 <td className="p-4">
-                                  <Aplicacoes lista={peca.aplicacoes} />
+                                  <Aplicacoes lista={peca.aplicacoes} aplicacoesMap={aplicacoesMap} />
                                 </td>
                                 {visibleColumns.map((col) => (
                                   <td key={col.campo} className="p-4 text-right">
@@ -540,6 +625,17 @@ function App() {
                                 ))}
                                 <td className="p-4 text-xs max-w-72 whitespace-normal">
                                   <FichaTecnica peca={peca} />
+                                </td>
+                                <td className="p-4 pr-6 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() => setPecaEditando(peca)}
+                                    className="inline-flex items-center justify-center bg-white/5 hover:bg-white/15 text-white/70 hover:text-accent-gold px-2.5 py-1.5 rounded-lg border border-white/15 hover:border-accent-gold/40 transition-all active:scale-95 cursor-pointer"
+                                    title="Editar categoria, perfil, material e aplicação"
+                                    aria-label={`Editar ${peca.codigo}`}
+                                  >
+                                    <Pencil size={14} />
+                                  </button>
                                 </td>
                               </tr>
                             ))}
@@ -565,7 +661,7 @@ function App() {
                                 />
                                 <button
                                   onClick={() => handleCopy(peca.codigo)}
-                                  className="flex items-center justify-center bg-accent-gold/10 hover:bg-accent-gold/20 text-accent-gold w-8 h-8 rounded border border-accent-gold/20 transition-all active:scale-95 shrink-0"
+                                  className="flex items-center justify-center bg-accent-gold/10 hover:bg-accent-gold/20 text-accent-gold w-8 h-8 rounded border border-accent-gold/20 transition-all active:scale-95 shrink-0 cursor-pointer"
                                   title="Copiar código"
                                 >
                                   {copiedCode === peca.codigo ? (
@@ -602,7 +698,7 @@ function App() {
                             {peca.aplicacoes.length > 0 && (
                               <div className="flex items-center gap-3">
                                 <span className="text-gray-500 text-xs tracking-widest uppercase">Aplicação</span>
-                                <Aplicacoes lista={peca.aplicacoes} />
+                                <Aplicacoes lista={peca.aplicacoes} aplicacoesMap={aplicacoesMap} />
                               </div>
                             )}
                             <div className="grid grid-cols-2 gap-y-4 gap-x-2 text-sm">
@@ -625,6 +721,18 @@ function App() {
                                 <FichaTecnica peca={peca} />
                               </div>
                             )}
+                            <div className="flex justify-end border-t border-white/10 pt-3">
+                              <button
+                                type="button"
+                                onClick={() => setPecaEditando(peca)}
+                                className="inline-flex items-center gap-1.5 bg-white/5 hover:bg-white/15 text-white/80 hover:text-accent-gold px-3 py-1.5 rounded-lg border border-white/15 hover:border-accent-gold/40 text-xs font-medium transition-all active:scale-95 cursor-pointer"
+                                title="Editar categoria, perfil, material e aplicação"
+                                aria-label={`Editar ${peca.codigo}`}
+                              >
+                                <Pencil size={14} />
+                                Editar
+                              </button>
+                            </div>
                           </div>
                         ))}
                       </div>
@@ -718,7 +826,16 @@ function App() {
         </div>
       </main>
 
-      {/* Modal Fullscreen Imagem */}
+      {/* Modal Edição de Peça */}
+      <EditarPecaModal
+        peca={pecaEditando}
+        categorias={categorias}
+        perfis={perfis}
+        materiais={materiais}
+        aplicacoes={aplicacoes}
+        onClose={() => setPecaEditando(null)}
+        onCatalogoMudou={sincronizarCatalogoAposEdicao}
+      />
     </div>
   );
 }
