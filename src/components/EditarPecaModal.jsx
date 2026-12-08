@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Loader2, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Loader2, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import DatabaseService from "../services/DatabaseService";
@@ -397,7 +397,10 @@ function EditarPecaModalInterno({ peca, categorias, perfis, materiais, aplicacoe
 
   // Sub-formulários inline: "categoria" | "perfil" | "material" | "aplicacao"
   const [painelAtivo, setPainelAtivo] = useState(null);
-  const [modoPainel, setModoPainel] = useState(null); // "create" | "edit" | "delete"
+  const [modoPainel, setModoPainel] = useState(null); // "create" | "edit"
+
+  // Modal dedicado de confirmação/bloqueio de exclusão
+  const [confirmacaoExclusao, setConfirmacaoExclusao] = useState(null);
 
   // Campos temporários para categoria
   const [catNome, setCatNome] = useState("");
@@ -426,7 +429,9 @@ function EditarPecaModalInterno({ peca, categorias, perfis, materiais, aplicacoe
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key !== "Escape" || saving) return;
-      if (painelAtivo) {
+      if (confirmacaoExclusao) {
+        setConfirmacaoExclusao(null);
+      } else if (painelAtivo) {
         setPainelAtivo(null);
         setModoPainel(null);
         setErro(null);
@@ -436,7 +441,7 @@ function EditarPecaModalInterno({ peca, categorias, perfis, materiais, aplicacoe
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onClose, painelAtivo, saving]);
+  }, [confirmacaoExclusao, onClose, painelAtivo, saving]);
 
   const fecharSubPainel = () => {
     setPainelAtivo(null);
@@ -465,13 +470,17 @@ function EditarPecaModalInterno({ peca, categorias, perfis, materiais, aplicacoe
 
   const abrirExcluirCategoria = () => {
     if (!categoriaAtual || categoriaAtual.slug === "outros") return;
-    setErro(null);
-    setPainelAtivo("categoria");
-    setModoPainel("delete");
+    fecharSubPainel();
+    setConfirmacaoExclusao({
+      tipo: "categoria",
+      id: categoriaAtual.id,
+      nome: categoriaAtual.nome,
+      emUso: DatabaseService.contarUsoCategoria(categoriaAtual.id),
+    });
   };
 
   const confirmarCategoria = async () => {
-    if (modoPainel !== "delete" && !catNome.trim()) return;
+    if (!catNome.trim()) return;
     setSaving(true);
     setErro(null);
     try {
@@ -494,11 +503,6 @@ function EditarPecaModalInterno({ peca, categorias, perfis, materiais, aplicacoe
           badgeBorder,
           desenhoChave: catDesenho,
         });
-      } else if (modoPainel === "delete" && categoriaAtual) {
-        await DatabaseService.excluirCategoria(categoriaAtual.id);
-        const fallbackOutros =
-          DatabaseService.getCategorias().find((c) => c.slug === "outros") || DatabaseService.getCategorias()[0];
-        if (fallbackOutros) setCategoriaId(fallbackOutros.id);
       }
       await onCatalogoMudou?.();
       fecharSubPainel();
@@ -516,8 +520,28 @@ function EditarPecaModalInterno({ peca, categorias, perfis, materiais, aplicacoe
     setTextoOpcao(valorInicial);
   };
 
+  const abrirExcluirPerfil = () => {
+    if (!perfil) return;
+    fecharSubPainel();
+    setConfirmacaoExclusao({
+      tipo: "perfil",
+      nome: perfil,
+      emUso: DatabaseService.contarUsoPerfil(perfil),
+    });
+  };
+
+  const abrirExcluirMaterial = () => {
+    if (!material) return;
+    fecharSubPainel();
+    setConfirmacaoExclusao({
+      tipo: "material",
+      nome: material,
+      emUso: DatabaseService.contarUsoMaterial(material),
+    });
+  };
+
   const confirmarPerfil = async () => {
-    if (modoPainel !== "delete" && !textoOpcao.trim()) return;
+    if (!textoOpcao.trim()) return;
     setSaving(true);
     setErro(null);
     try {
@@ -527,9 +551,6 @@ function EditarPecaModalInterno({ peca, categorias, perfis, materiais, aplicacoe
       } else if (modoPainel === "edit" && perfil) {
         await DatabaseService.renomearPerfil(perfil, textoOpcao);
         setPerfil(textoOpcao.trim());
-      } else if (modoPainel === "delete" && perfil) {
-        await DatabaseService.excluirPerfil(perfil);
-        setPerfil("");
       }
       await onCatalogoMudou?.();
       fecharSubPainel();
@@ -541,7 +562,7 @@ function EditarPecaModalInterno({ peca, categorias, perfis, materiais, aplicacoe
   };
 
   const confirmarMaterial = async () => {
-    if (modoPainel !== "delete" && !textoOpcao.trim()) return;
+    if (!textoOpcao.trim()) return;
     setSaving(true);
     setErro(null);
     try {
@@ -551,9 +572,6 @@ function EditarPecaModalInterno({ peca, categorias, perfis, materiais, aplicacoe
       } else if (modoPainel === "edit" && material) {
         await DatabaseService.renomearMaterial(material, textoOpcao);
         setMaterial(textoOpcao.trim());
-      } else if (modoPainel === "delete" && material) {
-        await DatabaseService.excluirMaterial(material);
-        setMaterial("");
       }
       await onCatalogoMudou?.();
       fecharSubPainel();
@@ -587,15 +605,18 @@ function EditarPecaModalInterno({ peca, categorias, perfis, materiais, aplicacoe
   };
 
   const abrirExcluirAplicacao = (app) => {
-    setErro(null);
-    setPainelAtivo("aplicacao");
-    setModoPainel("delete");
-    setAppEditId(app.id);
-    setAppNome(app.nome);
+    fecharSubPainel();
+    setConfirmacaoExclusao({
+      tipo: "aplicacao",
+      id: app.id,
+      slug: app.slug,
+      nome: app.nome,
+      emUso: DatabaseService.contarUsoAplicacao(app.slug),
+    });
   };
 
   const confirmarAplicacao = async () => {
-    if (modoPainel !== "delete" && !appNome.trim()) return;
+    if (!appNome.trim()) return;
     setSaving(true);
     setErro(null);
     try {
@@ -604,17 +625,43 @@ function EditarPecaModalInterno({ peca, categorias, perfis, materiais, aplicacoe
         setAplicacoesSel((prev) => (prev.includes(criada.slug) ? prev : [...prev, criada.slug]));
       } else if (modoPainel === "edit" && appEditId) {
         await DatabaseService.renomearAplicacao(appEditId, { nome: appNome, generica: appGenerica });
-      } else if (modoPainel === "delete" && appEditId) {
-        const removida = aplicacoes.find((a) => a.id === appEditId);
-        await DatabaseService.excluirAplicacao(appEditId);
-        if (removida) {
-          setAplicacoesSel((prev) => prev.filter((s) => s !== removida.slug));
-        }
       }
       await onCatalogoMudou?.();
       fecharSubPainel();
     } catch (err) {
       setErro(formatarErroSupabase(err, "Erro ao atualizar aplicação."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const executarExclusaoConfirmada = async () => {
+    if (!confirmacaoExclusao || confirmacaoExclusao.emUso > 0) return;
+    setSaving(true);
+    setErro(null);
+    try {
+      if (confirmacaoExclusao.tipo === "categoria") {
+        await DatabaseService.excluirCategoria(confirmacaoExclusao.id);
+        const fallbackOutros =
+          DatabaseService.getCategorias().find((c) => c.slug === "outros") || DatabaseService.getCategorias()[0];
+        if (fallbackOutros) setCategoriaId(fallbackOutros.id);
+      } else if (confirmacaoExclusao.tipo === "perfil") {
+        await DatabaseService.excluirPerfil(confirmacaoExclusao.nome);
+        setPerfil("");
+      } else if (confirmacaoExclusao.tipo === "material") {
+        await DatabaseService.excluirMaterial(confirmacaoExclusao.nome);
+        setMaterial("");
+      } else if (confirmacaoExclusao.tipo === "aplicacao") {
+        await DatabaseService.excluirAplicacao(confirmacaoExclusao.id);
+        if (confirmacaoExclusao.slug) {
+          setAplicacoesSel((prev) => prev.filter((s) => s !== confirmacaoExclusao.slug));
+        }
+      }
+      await onCatalogoMudou?.();
+      setConfirmacaoExclusao(null);
+    } catch (err) {
+      setErro(formatarErroSupabase(err, "Não foi possível excluir o item."));
+      setConfirmacaoExclusao(null);
     } finally {
       setSaving(false);
     }
@@ -807,130 +854,101 @@ function EditarPecaModalInterno({ peca, categorias, perfis, materiais, aplicacoe
 
             {painelAtivo === "categoria" && (
               <div className="p-3.5 rounded-xl border border-accent-gold/30 bg-black/30 flex flex-col gap-3">
-                {modoPainel === "delete" ? (
-                  <>
-                    <p className="text-xs text-white/80 leading-relaxed">
-                      Excluir a categoria <strong>{categoriaAtual?.nome}</strong>? Todas as peças dessa categoria
-                      passarão para <strong>Outros</strong>.
-                    </p>
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={fecharSubPainel}
-                        className="px-3 py-1.5 rounded-lg border border-white/15 text-xs text-white/80 hover:bg-white/10 cursor-pointer"
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="flex flex-col gap-1 sm:col-span-2">
+                    <span className="text-xs text-white/70">Nome da categoria</span>
+                    <input
+                      type="text"
+                      value={catNome}
+                      onChange={(e) => setCatNome(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          confirmarCategoria();
+                        }
+                      }}
+                      placeholder="Ex.: Guia Especial"
+                      className="bg-black/50 border border-white/20 rounded-lg px-3 h-9 text-sm text-white focus:outline-none focus:border-accent-gold"
+                    />
+                  </label>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs text-white/70">Cor do badge</span>
+                    <div className="flex items-center gap-2 h-9">
+                      <input
+                        type="color"
+                        aria-label="Escolher cor personalizada"
+                        value={catCor}
+                        onChange={(e) => setCatCor(e.target.value)}
+                        className="w-10 h-9 rounded border border-white/20 bg-transparent cursor-pointer shrink-0"
+                      />
+                      <span
+                        className="px-2.5 py-1 rounded text-xs font-mono border font-bold truncate"
+                        style={{
+                          backgroundColor: catCor,
+                          color: calcularContrasteTexto(catCor),
+                          borderColor: escurecerHex(catCor),
+                        }}
                       >
-                        Cancelar
-                      </button>
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={confirmarCategoria}
-                        className="px-3 py-1.5 rounded-lg bg-accent-red hover:bg-red-700 text-xs font-bold text-white cursor-pointer"
-                      >
-                        Confirmar exclusão
-                      </button>
+                        {catNome || "Preview"}
+                      </span>
                     </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <label className="flex flex-col gap-1 sm:col-span-2">
-                        <span className="text-xs text-white/70">Nome da categoria</span>
-                        <input
-                          type="text"
-                          value={catNome}
-                          onChange={(e) => setCatNome(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              confirmarCategoria();
-                            }
-                          }}
-                          placeholder="Ex.: Guia Especial"
-                          className="bg-black/50 border border-white/20 rounded-lg px-3 h-9 text-sm text-white focus:outline-none focus:border-accent-gold"
-                        />
-                      </label>
-                      <div className="flex flex-col gap-1">
-                        <span className="text-xs text-white/70">Cor do badge</span>
-                        <div className="flex items-center gap-2 h-9">
-                          <input
-                            type="color"
-                            aria-label="Escolher cor personalizada"
-                            value={catCor}
-                            onChange={(e) => setCatCor(e.target.value)}
-                            className="w-10 h-9 rounded border border-white/20 bg-transparent cursor-pointer shrink-0"
-                          />
-                          <span
-                            className="px-2.5 py-1 rounded text-xs font-mono border font-bold truncate"
-                            style={{
-                              backgroundColor: catCor,
-                              color: calcularContrasteTexto(catCor),
-                              borderColor: escurecerHex(catCor),
-                            }}
-                          >
-                            {catNome || "Preview"}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
+                  </div>
+                </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] text-white/50 mr-1">Cores rápidas:</span>
-                      {CORES_PRESET.map((hex) => {
-                        const selecionada = catCor.toLowerCase() === hex.toLowerCase();
-                        return (
-                          <button
-                            key={hex}
-                            type="button"
-                            aria-label={`Selecionar cor ${hex}`}
-                            onClick={() => setCatCor(hex)}
-                            className={`w-6 h-6 rounded-full border transition-transform cursor-pointer ${
-                              selecionada ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#161616]" : "hover:scale-105"
-                            }`}
-                            style={{
-                              backgroundColor: hex,
-                              borderColor: escurecerHex(hex),
-                            }}
-                          />
-                        );
-                      })}
-                    </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-white/50 mr-1">Cores rápidas:</span>
+                  {CORES_PRESET.map((hex) => {
+                    const selecionada = catCor.toLowerCase() === hex.toLowerCase();
+                    return (
+                      <button
+                        key={hex}
+                        type="button"
+                        aria-label={`Selecionar cor ${hex}`}
+                        onClick={() => setCatCor(hex)}
+                        className={`w-6 h-6 rounded-full border transition-transform cursor-pointer ${
+                          selecionada ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#161616]" : "hover:scale-105"
+                        }`}
+                        style={{
+                          backgroundColor: hex,
+                          borderColor: escurecerHex(hex),
+                        }}
+                      />
+                    );
+                  })}
+                </div>
 
-                    <label className="flex flex-col gap-1">
-                      <span className="text-xs text-white/70">Desenho técnico</span>
-                      <select
-                        value={catDesenho}
-                        onChange={(e) => setCatDesenho(e.target.value)}
-                        className="bg-black/50 border border-white/20 rounded-lg px-3 h-9 text-sm text-white focus:outline-none focus:border-accent-gold cursor-pointer"
-                      >
-                        {DESENHOS_DISPONIVEIS.map((d) => (
-                          <option key={d} value={d} className="bg-zinc-900 text-white">
-                            {d}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={fecharSubPainel}
-                        className="px-3 py-1.5 rounded-lg border border-white/15 text-xs text-white/80 hover:bg-white/10 cursor-pointer"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="button"
-                        disabled={saving || !catNome.trim()}
-                        onClick={confirmarCategoria}
-                        className="px-3 py-1.5 rounded-lg bg-accent-gold text-black text-xs font-bold hover:opacity-90 cursor-pointer disabled:opacity-40"
-                      >
-                        {modoPainel === "create" ? "Criar categoria" : "Salvar categoria"}
-                      </button>
-                    </div>
-                  </>
-                )}
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs text-white/70">Desenho técnico</span>
+                  <select
+                    value={catDesenho}
+                    onChange={(e) => setCatDesenho(e.target.value)}
+                    className="bg-black/50 border border-white/20 rounded-lg px-3 h-9 text-sm text-white focus:outline-none focus:border-accent-gold cursor-pointer"
+                  >
+                    {DESENHOS_DISPONIVEIS.map((d) => (
+                      <option key={d} value={d} className="bg-zinc-900 text-white">
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={fecharSubPainel}
+                    className="px-3 py-1.5 rounded-lg border border-white/15 text-xs text-white/80 hover:bg-white/10 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving || !catNome.trim()}
+                    onClick={confirmarCategoria}
+                    className="px-3 py-1.5 rounded-lg bg-accent-gold text-black text-xs font-bold hover:opacity-90 cursor-pointer disabled:opacity-40"
+                  >
+                    {modoPainel === "create" ? "Criar categoria" : "Salvar categoria"}
+                  </button>
+                </div>
               </div>
             )}
           </section>
@@ -962,7 +980,7 @@ function EditarPecaModalInterno({ peca, categorias, perfis, materiais, aplicacoe
                 <button
                   type="button"
                   disabled={saving || !perfil}
-                  onClick={() => abrirPainelTexto("perfil", "delete", perfil)}
+                  onClick={abrirExcluirPerfil}
                   className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-white/15 bg-white/5 hover:border-accent-red/50 hover:text-accent-red text-white/70 transition-colors cursor-pointer disabled:opacity-40"
                 >
                   <Trash2 size={12} /> Excluir
@@ -983,71 +1001,42 @@ function EditarPecaModalInterno({ peca, categorias, perfis, materiais, aplicacoe
 
             {painelAtivo === "perfil" && (
               <div className="p-3.5 rounded-xl border border-accent-gold/30 bg-black/30 flex flex-col gap-3">
-                {modoPainel === "delete" ? (
-                  <>
-                    <p className="text-xs text-white/80 leading-relaxed">
-                      Excluir o perfil <strong>{perfil}</strong>? As peças que usam esse perfil ficarão sem perfil
-                      informado.
-                    </p>
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={fecharSubPainel}
-                        className="px-3 py-1.5 rounded-lg border border-white/15 text-xs text-white/80 hover:bg-white/10 cursor-pointer"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={confirmarPerfil}
-                        className="px-3 py-1.5 rounded-lg bg-accent-red hover:bg-red-700 text-xs font-bold text-white cursor-pointer"
-                      >
-                        Confirmar exclusão
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <label className="flex flex-col gap-1">
-                      <span className="text-xs text-white/70">
-                        {modoPainel === "create" ? "Novo perfil" : `Renomear "${perfil}" em todas as peças`}
-                      </span>
-                      <input
-                        type="text"
-                        value={textoOpcao}
-                        onChange={(e) => setTextoOpcao(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            confirmarPerfil();
-                          }
-                        }}
-                        placeholder="Ex.: AG 15"
-                        className="bg-black/50 border border-white/20 rounded-lg px-3 h-9 text-sm text-white focus:outline-none focus:border-accent-gold"
-                      />
-                    </label>
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={fecharSubPainel}
-                        className="px-3 py-1.5 rounded-lg border border-white/15 text-xs text-white/80 hover:bg-white/10 cursor-pointer"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="button"
-                        disabled={saving || !textoOpcao.trim()}
-                        onClick={confirmarPerfil}
-                        className="px-3 py-1.5 rounded-lg bg-accent-gold text-black text-xs font-bold hover:opacity-90 cursor-pointer disabled:opacity-40"
-                      >
-                        {modoPainel === "create" ? "Criar perfil" : "Renomear perfil"}
-                      </button>
-                    </div>
-                  </>
-                )}
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs text-white/70">
+                    {modoPainel === "create" ? "Novo perfil" : `Renomear "${perfil}" em todas as peças`}
+                  </span>
+                  <input
+                    type="text"
+                    value={textoOpcao}
+                    onChange={(e) => setTextoOpcao(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        confirmarPerfil();
+                      }
+                    }}
+                    placeholder="Ex.: AG 15"
+                    className="bg-black/50 border border-white/20 rounded-lg px-3 h-9 text-sm text-white focus:outline-none focus:border-accent-gold"
+                  />
+                </label>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={fecharSubPainel}
+                    className="px-3 py-1.5 rounded-lg border border-white/15 text-xs text-white/80 hover:bg-white/10 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving || !textoOpcao.trim()}
+                    onClick={confirmarPerfil}
+                    className="px-3 py-1.5 rounded-lg bg-accent-gold text-black text-xs font-bold hover:opacity-90 cursor-pointer disabled:opacity-40"
+                  >
+                    {modoPainel === "create" ? "Criar perfil" : "Renomear perfil"}
+                  </button>
+                </div>
               </div>
             )}
           </section>
@@ -1079,7 +1068,7 @@ function EditarPecaModalInterno({ peca, categorias, perfis, materiais, aplicacoe
                 <button
                   type="button"
                   disabled={saving || !material}
-                  onClick={() => abrirPainelTexto("material", "delete", material)}
+                  onClick={abrirExcluirMaterial}
                   className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-white/15 bg-white/5 hover:border-accent-red/50 hover:text-accent-red text-white/70 transition-colors cursor-pointer disabled:opacity-40"
                 >
                   <Trash2 size={12} /> Excluir
@@ -1100,71 +1089,42 @@ function EditarPecaModalInterno({ peca, categorias, perfis, materiais, aplicacoe
 
             {painelAtivo === "material" && (
               <div className="p-3.5 rounded-xl border border-accent-gold/30 bg-black/30 flex flex-col gap-3">
-                {modoPainel === "delete" ? (
-                  <>
-                    <p className="text-xs text-white/80 leading-relaxed">
-                      Excluir o material <strong>{material}</strong>? As peças que usam esse material ficarão sem
-                      material informado.
-                    </p>
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={fecharSubPainel}
-                        className="px-3 py-1.5 rounded-lg border border-white/15 text-xs text-white/80 hover:bg-white/10 cursor-pointer"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={confirmarMaterial}
-                        className="px-3 py-1.5 rounded-lg bg-accent-red hover:bg-red-700 text-xs font-bold text-white cursor-pointer"
-                      >
-                        Confirmar exclusão
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <label className="flex flex-col gap-1">
-                      <span className="text-xs text-white/70">
-                        {modoPainel === "create" ? "Novo material" : `Renomear "${material}" em todas as peças`}
-                      </span>
-                      <input
-                        type="text"
-                        value={textoOpcao}
-                        onChange={(e) => setTextoOpcao(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            confirmarMaterial();
-                          }
-                        }}
-                        placeholder="Ex.: Poliuretano 95 Shore"
-                        className="bg-black/50 border border-white/20 rounded-lg px-3 h-9 text-sm text-white focus:outline-none focus:border-accent-gold"
-                      />
-                    </label>
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={fecharSubPainel}
-                        className="px-3 py-1.5 rounded-lg border border-white/15 text-xs text-white/80 hover:bg-white/10 cursor-pointer"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="button"
-                        disabled={saving || !textoOpcao.trim()}
-                        onClick={confirmarMaterial}
-                        className="px-3 py-1.5 rounded-lg bg-accent-gold text-black text-xs font-bold hover:opacity-90 cursor-pointer disabled:opacity-40"
-                      >
-                        {modoPainel === "create" ? "Criar material" : "Renomear material"}
-                      </button>
-                    </div>
-                  </>
-                )}
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs text-white/70">
+                    {modoPainel === "create" ? "Novo material" : `Renomear "${material}" em todas as peças`}
+                  </span>
+                  <input
+                    type="text"
+                    value={textoOpcao}
+                    onChange={(e) => setTextoOpcao(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        confirmarMaterial();
+                      }
+                    }}
+                    placeholder="Ex.: Poliuretano 95 Shore"
+                    className="bg-black/50 border border-white/20 rounded-lg px-3 h-9 text-sm text-white focus:outline-none focus:border-accent-gold"
+                  />
+                </label>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={fecharSubPainel}
+                    className="px-3 py-1.5 rounded-lg border border-white/15 text-xs text-white/80 hover:bg-white/10 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving || !textoOpcao.trim()}
+                    onClick={confirmarMaterial}
+                    className="px-3 py-1.5 rounded-lg bg-accent-gold text-black text-xs font-bold hover:opacity-90 cursor-pointer disabled:opacity-40"
+                  >
+                    {modoPainel === "create" ? "Criar material" : "Renomear material"}
+                  </button>
+                </div>
               </div>
             )}
           </section>
@@ -1275,78 +1235,49 @@ function EditarPecaModalInterno({ peca, categorias, perfis, materiais, aplicacoe
 
             {painelAtivo === "aplicacao" && (
               <div className="p-3.5 rounded-xl border border-accent-gold/30 bg-black/30 flex flex-col gap-3">
-                {modoPainel === "delete" ? (
-                  <>
-                    <p className="text-xs text-white/80 leading-relaxed">
-                      Excluir a aplicação <strong>{appNome}</strong>? Ela será removida de todas as peças que a
-                      utilizam.
-                    </p>
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={fecharSubPainel}
-                        className="px-3 py-1.5 rounded-lg border border-white/15 text-xs text-white/80 hover:bg-white/10 cursor-pointer"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={confirmarAplicacao}
-                        className="px-3 py-1.5 rounded-lg bg-accent-red hover:bg-red-700 text-xs font-bold text-white cursor-pointer"
-                      >
-                        Confirmar exclusão
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <label className="flex flex-col gap-1">
-                      <span className="text-xs text-white/70">Nome da aplicação</span>
-                      <input
-                        type="text"
-                        value={appNome}
-                        onChange={(e) => setAppNome(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            confirmarAplicacao();
-                          }
-                        }}
-                        placeholder="Ex.: Rotativo"
-                        className="bg-black/50 border border-white/20 rounded-lg px-3 h-9 text-sm text-white focus:outline-none focus:border-accent-gold"
-                      />
-                    </label>
-                    <label className="flex items-center gap-2 text-xs text-white/80 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={appGenerica}
-                        onChange={(e) => setAppGenerica(e.target.checked)}
-                        className="w-4 h-4 rounded border border-white/20 bg-black/40 accent-accent-gold"
-                      />
-                      Atende peças genéricas (peças sem aplicação definida também aparecem neste filtro)
-                    </label>
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={fecharSubPainel}
-                        className="px-3 py-1.5 rounded-lg border border-white/15 text-xs text-white/80 hover:bg-white/10 cursor-pointer"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="button"
-                        disabled={saving || !appNome.trim()}
-                        onClick={confirmarAplicacao}
-                        className="px-3 py-1.5 rounded-lg bg-accent-gold text-black text-xs font-bold hover:opacity-90 cursor-pointer disabled:opacity-40"
-                      >
-                        {modoPainel === "create" ? "Criar aplicação" : "Salvar aplicação"}
-                      </button>
-                    </div>
-                  </>
-                )}
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs text-white/70">Nome da aplicação</span>
+                  <input
+                    type="text"
+                    value={appNome}
+                    onChange={(e) => setAppNome(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        confirmarAplicacao();
+                      }
+                    }}
+                    placeholder="Ex.: Rotativo"
+                    className="bg-black/50 border border-white/20 rounded-lg px-3 h-9 text-sm text-white focus:outline-none focus:border-accent-gold"
+                  />
+                </label>
+                <label className="flex items-center gap-2 text-xs text-white/80 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={appGenerica}
+                    onChange={(e) => setAppGenerica(e.target.checked)}
+                    className="w-4 h-4 rounded border border-white/20 bg-black/40 accent-accent-gold"
+                  />
+                  Atende peças genéricas (peças sem aplicação definida também aparecem neste filtro)
+                </label>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={fecharSubPainel}
+                    className="px-3 py-1.5 rounded-lg border border-white/15 text-xs text-white/80 hover:bg-white/10 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving || !appNome.trim()}
+                    onClick={confirmarAplicacao}
+                    className="px-3 py-1.5 rounded-lg bg-accent-gold text-black text-xs font-bold hover:opacity-90 cursor-pointer disabled:opacity-40"
+                  >
+                    {modoPainel === "create" ? "Criar aplicação" : "Salvar aplicação"}
+                  </button>
+                </div>
               </div>
             )}
           </section>
@@ -1386,6 +1317,88 @@ function EditarPecaModalInterno({ peca, categorias, perfis, materiais, aplicacoe
           </div>
         </div>
       </form>
+
+      {confirmacaoExclusao && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !saving) setConfirmacaoExclusao(null);
+          }}
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="confirmar-exclusao-titulo"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#1a1a1a] shadow-2xl shadow-black/90 p-6 flex flex-col gap-4 animate-fade-in-up">
+            <div className="flex items-start gap-3.5">
+              <div
+                className={`p-2.5 rounded-xl border shrink-0 ${
+                  confirmacaoExclusao.emUso > 0
+                    ? "bg-amber-500/15 border-amber-500/30 text-amber-400"
+                    : "bg-accent-red/15 border-accent-red/30 text-accent-red"
+                }`}
+              >
+                {confirmacaoExclusao.emUso > 0 ? <AlertTriangle size={20} /> : <Trash2 size={20} />}
+              </div>
+
+              <div className="flex flex-col gap-1.5 min-w-0">
+                <h3 id="confirmar-exclusao-titulo" className="text-base font-bold text-white">
+                  {confirmacaoExclusao.emUso > 0 ? "Não é possível excluir" : "Confirmar exclusão"}
+                </h3>
+
+                {confirmacaoExclusao.emUso > 0 ? (
+                  <p className="text-sm text-white/75 leading-relaxed">
+                    O item <strong className="text-white">{confirmacaoExclusao.nome}</strong> está em uso em{" "}
+                    <strong className="text-accent-gold font-mono">
+                      {confirmacaoExclusao.emUso.toLocaleString("pt-BR")}{" "}
+                      {confirmacaoExclusao.emUso === 1 ? "peça" : "peças"}
+                    </strong>{" "}
+                    do catálogo. Use <strong>Editar</strong> / <strong>Renomear</strong> ou desvincule essas peças antes
+                    de excluir.
+                  </p>
+                ) : (
+                  <p className="text-sm text-white/75 leading-relaxed">
+                    Tem certeza que deseja excluir{" "}
+                    <strong className="text-white">{confirmacaoExclusao.nome}</strong>? Nenhuma peça está usando este
+                    item no momento.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-white/10">
+              {confirmacaoExclusao.emUso > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmacaoExclusao(null)}
+                  className="px-4 h-10 rounded-xl bg-accent-gold text-black text-sm font-bold hover:opacity-90 cursor-pointer"
+                >
+                  Entendi
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => setConfirmacaoExclusao(null)}
+                    className="px-4 h-10 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-sm text-white/85 cursor-pointer disabled:opacity-40"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={executarExclusaoConfirmada}
+                    className="px-4 h-10 rounded-xl bg-accent-red hover:bg-red-700 text-sm font-bold text-white flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {saving && <Loader2 size={15} className="animate-spin" />}
+                    Excluir permanentemente
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

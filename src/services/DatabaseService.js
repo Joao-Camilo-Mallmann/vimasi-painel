@@ -375,6 +375,27 @@ class DatabaseService {
     return this.materiais;
   }
 
+  contarUsoCategoria(categoriaId) {
+    return this.produtos.filter((p) => Number(p.categoriaId) === Number(categoriaId)).length;
+  }
+
+  contarUsoPerfil(nome) {
+    const alvo = String(nome ?? "").trim();
+    if (!alvo) return 0;
+    return this.produtos.filter((p) => p.perfil === alvo).length;
+  }
+
+  contarUsoMaterial(nome) {
+    const alvo = String(nome ?? "").trim();
+    if (!alvo || alvo === "—") return 0;
+    return this.produtos.filter((p) => p.material === alvo).length;
+  }
+
+  contarUsoAplicacao(slug) {
+    if (!slug) return 0;
+    return this.produtos.filter((p) => Array.isArray(p.aplicacoes) && p.aplicacoes.includes(slug)).length;
+  }
+
   async carregarEstoque() {
     const map = {};
     let from = 0;
