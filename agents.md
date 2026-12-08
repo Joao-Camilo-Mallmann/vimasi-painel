@@ -80,9 +80,10 @@ docs/catalogos/              # PDFs brutos + divergencias.md (ver README da past
 
 supabase/
 └── migrations/
-    ├── 001_create_estoque_table.sql                # Tabela de estoque com RLS
-    ├── 002_create_categorias_and_produtos_tables.sql # Tabelas categorias + produtos com RLS e índices
-    └── 003_optimize_catalogo_rpc.sql               # RPCs carregar_catalogo e catalogo_versao + updated_at
+    ├── 001_create_estoque_table.sql                           # Tabela de estoque com RLS
+    ├── 20261208121842_create_categorias_and_produtos_tables.sql # Tabelas categorias + produtos com RLS e índices
+    ├── 20261208124227_optimize_catalogo_rpc.sql               # RPCs carregar_catalogo e catalogo_versao + updated_at
+    └── 20261208171653_enable_admin_catalog_editing.sql        # Tabelas de opções, escrita para autenticados e RPCs de edição
 
 openspec/
 ├── specs/                   # Specs principais (fonte da verdade de requisitos)
